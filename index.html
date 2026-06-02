@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>古琴专业调音器</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:"Microsoft YaHei", "思源宋体", sans-serif;}
+body{
+  background: #f5f2ec;
+  background-image: url('https://img0.baidu.com/it/u=1297921122,2879256139&fm=253&fmt=auto&app=138&f=JPEG?w=1000&h=600');
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
+  padding: 30px 20px;
+  text-align: center;
+  min-height: 100vh;
+}
+/* 半透明遮罩，提升文字可读性 */
+.bg-mask{
+  background-color: rgba(255,255,255,0.75);
+  border-radius: 16px;
+  padding: 30px 20px;
+  max-width: 650px;
+  margin: 0 auto;
+  box-shadow: 0 4px 15px rgba(92,75,62,0.2);
+}
+h1{
+  color: #5c4b3e;
+  margin-bottom: 20px;
+  font-weight: normal;
+  font-size: 28px;
+  letter-spacing: 4px;
+}
+.tuner{
+  max-width: 500px;
+  margin: 0 auto;
+  background: #fff;
+  padding: 25px;
+  border-radius: 12px;
+  box-shadow: 0 2px 8px #0002;
+}
+.display{
+  font-size: 48px;
+  font-weight: bold;
+  color: #222;
+  margin: 15px 0;
+}
+.info{
+  font-size: 18px;
+  color: #444;
+  margin: 8px 0;
+}
+.note{
+  font-size: 24px;
+  color: #8c7851;
+  margin: 10px 0;
+  font-weight: 500;
+}
+.btn{
+  padding: 12px 28px;
+  font-size: 16px;
+  background: #8c7851;
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  margin: 12px 8px;
+  transition: 0.2s ease;
+}
+.btn:hover{
+  background: #725f3f;
+}
+.string-list{
+  margin-top: 25px;
+  text-align: left;
+  background: #f9f7f2;
+  padding: 15px;
+  border-radius: 8px;
+}
+.string-item{
+  padding: 8px 0;
+  border-bottom: 1px solid #eee;
+  color: #5c4b3e;
+  font-size: 15px;
+}
+.string-item:last-child{
+  border-bottom: none;
+}
+</style>
+</head>
+<body>
+  <div class="bg-mask">
+    <h1>古琴正调 · 标准调音</h1>
+
+    <div class="tuner">
+      <div class="note" id="note">——</div>
+      <div class="display" id="freq">0.00 Hz</div>
+      <div class="info" id="target">标准：— Hz</div>
+      <div class="info" id="diff">偏差：— Hz / — 音分</div>
+      <div class="info" id="tip">请拨动琴弦</div>
+
+      <button class="btn" onclick="startMic()">开始检测（开麦克风）</button>
+      <button class="btn" onclick="stopMic()">停止</button>
+
+      <div class="string-list">
+        <div class="string-item">一弦 C2：65.41 Hz</div>
+        <div class="string-item">二弦 D2：73.42 Hz</div>
+        <div class="string-item">三弦 F2：87.31 Hz</div>
+        <div class="string-item">四弦 G2：98.00 Hz</div>
+        <div class="string-item">五弦 A2：110.00 Hz（基准）</div>
+        <div class="string-item">六弦 C3：130.81 Hz</div>
+        <div class="string-item">七弦 D3：146.83 Hz</div>
+      </div>
+    </div>
+  </div>
+
+<script>
+// 古琴正调标准频率
+const targetFrequencies = [
+  {note:"一弦 C2", freq:65.41},
+  {note:"二弦 D2", freq:73.42},
+  {note:"三弦 F2", freq:87.31},
+  {note:"四弦 G2", freq:98.00},
+  {note:"五弦 A2", freq:110.00},
+  {note:"六弦 C3", freq:130.81},
+  {note:"七弦 D3", freq:146.83}
+];
+
+let audioCtx, analyser, micStream;
+let isRunning = false;
+const MIN_VOLUME = 0.01;
+const MIN_FREQ = 50;
+const MAX_FREQ = 2000;
+
+// 音分计算
+function cents(f, t){
+  return 1200 * Math.log2(f / t);
+}
+
+// 匹配最近琴弦
+function findClosestString(freq){
+  let closest = targetFrequencies[0];
+  let minDiff = Math.abs(freq - closest.freq);
+  for(let s of targetFrequencies){
+    let d = Math.abs(freq - s.freq);
+    if(d < minDiff){
+      minDiff = d;
+      closest = s;
+    }
+  }
+  return closest;
+}
+
+// 计算音量，过滤杂音
+function getVolume(buffer){
+  let sum = 0;
+  for(let val of buffer) sum += Math.abs(val);
+  return sum / buffer.length;
+}
+
+// 实时频率分析
+function process(){
+  if(!isRunning) return;
+  const buffer = new Float32Array(analyser.fftSize);
+  analyser.getFloatTimeDomainData(buffer);
+
+  const volume = getVolume(buffer);
+  if(volume < MIN_VOLUME) {
+    requestAnimationFrame(process);
+    return;
+  }
+
+  let ac = new Array(analyser.fftSize).fill(0);
+  for(let lag=0; lag<analyser.fftSize; lag++){
+    let sum = 0;
+    for(let i=0; i<analyser.fftSize-lag; i++){
+      sum += buffer[i] * buffer[i+lag];
+    }
+    ac[lag] = sum;
+  }
+
+  let max = -1, maxLag = 0;
+  for(let lag=8; lag<analyser.fftSize/1.5; lag++){
+    if(ac[lag] > max){
+      max = ac[lag];
+      maxLag = lag;
+    }
+  }
+
+  if(maxLag > 0){
+    const sampleRate = audioCtx.sampleRate;
+    const freq = sampleRate / maxLag;
+    if(freq >= MIN_FREQ && freq <= MAX_FREQ){
+      const str = findClosestString(freq);
+      const c = cents(freq, str.freq);
+      document.getElementById("note").innerText = str.note;
+      document.getElementById("freq").innerText = freq.toFixed(2) + " Hz";
+      document.getElementById("target").innerText = "标准：" + str.freq.toFixed(2) + " Hz";
+      document.getElementById("diff").innerText = "偏差：" + (freq-str.freq).toFixed(2) + " Hz / " + c.toFixed(1) + " 音分";
+      if(Math.abs(c) < 5) document.getElementById("tip").innerText = "✅ 音准很好";
+      else if(c > 0) document.getElementById("tip").innerText = "🔺 偏高 " + c.toFixed(1) + " 音分";
+      else document.getElementById("tip").innerText = "🔻 偏低 " + Math.abs(c).toFixed(1) + " 音分";
+    }
+  }
+  requestAnimationFrame(process);
+}
+
+// 开启麦克风
+async function startMic(){
+  if(isRunning) return;
+  try{
+    micStream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false, noiseSuppression:false}});
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 4096;
+    analyser.smoothingTimeConstant = 0.3;
+    const source = audioCtx.createMediaStreamSource(micStream);
+    source.connect(analyser);
+    isRunning = true;
+    process();
+    document.getElementById("tip").innerText = "🎤 已开启，请拨弦";
+  }catch(e){
+    alert("麦克风授权失败，请在浏览器设置允许麦克风");
+  }
+}
+
+// 停止检测
+function stopMic(){
+  isRunning = false;
+  if(micStream) micStream.getTracks().forEach(t=>t.stop());
+  if(audioCtx) audioCtx.close();
+  document.getElementById("tip").innerText = "已停止";
+}
+</script>
+</body>
+</html>
